@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+/outreach/
+/candidates.xlsx
+/do_not_contact.csv
+/job_description.docx
+/job_description.pdf
+~$*

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recruiting email sender</title>
+<style>
+:root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#162c36;background:#f4f7f8;font-size:16px;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}main{max-width:810px;margin:clamp(24px,7vh,72px) auto;padding:0 22px 48px}
+section{background:white;border:1px solid #ccd9dd;padding:clamp(20px,4vw,38px);border-radius:15px;margin:18px 0}
+h1{font-size:clamp(1.8rem,4.4vw,2.6rem);letter-spacing:-.04em;line-height:1.1;margin:0 0 14px}
+h2{font-size:1.45rem;letter-spacing:-.025em;margin:0 0 10px}p{margin:8px 0 18px;color:#40565f;line-height:1.5}
+label{display:block;font-weight:650;margin-bottom:8px}textarea{display:block;width:100%;min-height:140px;padding:14px;font:inherit;line-height:1.5;border:1px solid #81999f;border-radius:7px;resize:vertical}
+textarea:focus,button:focus-visible,summary:focus-visible{outline:3px solid #289586;outline-offset:3px}
+button{border:0;border-radius:7px;padding:12px 22px;font:600 1rem Inter,"Segoe UI",Arial,sans-serif;cursor:pointer;background:#126455;color:#fff}
+button:hover{background:#104f44}button:disabled{background:#dce4e5;color:#52656b;cursor:default}section>button{margin-top:16px}
+details{border-top:1px solid #d9e3e5;padding:11px 0}summary{cursor:pointer;overflow-wrap:anywhere;line-height:1.5}summary strong{margin-right:12px}
+summary span,.meta{color:#52646b;font-size:.93rem}.body{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.5;margin:10px 0 2px;padding:16px;background:#f4f8f7;border-radius:6px}
+#status{padding:0 3px;white-space:pre-wrap}#status:not(:empty){margin:16px 0;font-weight:600}#status.error{color:#8c3224}#actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:18px 0}
+#actions p{margin:0}.deferred{margin-top:16px;font-size:1rem}#later{font-size:.93rem;color:#52646b;padding-left:20px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style></head>
+<body><main>
+<section><h1>Send the job description</h1><p>Paste the addresses for this role. You’ll see each greeting and email before you send.</p>
+<label for="addresses">Candidate email addresses</label>
+<textarea id="addresses" spellcheck="false" autocomplete="off" placeholder="sarah.jones@example.com&#10;j.smith@example.com"></textarea>
+<p class="meta">Separate addresses with a new line, comma, semicolon or space.</p>
+<button id="preview" type="button">Preview emails</button></section>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="review" hidden><h2 id="heading">Review your emails</h2>
+<p id="meta" class="meta"></p><p id="skips" class="meta" hidden></p>
+<div id="messages"></div>
+<div id="actions"><button id="send" type="button" disabled>Send via Outlook</button><p id="mode" class="meta"></p></div>
+<details id="more" hidden><summary id="laterTitle"></summary><ul id="later"></ul></details>
+</section></main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+let saved = null, busy = false, polling = null;
+function notice(text, error=false) {
+  el('status').textContent = text; el('status').classList.toggle('error',error);
+}
+function controls(value) {
+  busy = value; el('addresses').disabled = value; el('preview').disabled = value;
+  el('send').disabled = value || !saved || saved.dry || !saved.count;
+}
+function clearReview() {
+  saved = null; el('review').hidden = true; el('send').disabled = true;
+}
+function show(data) {
+  saved = data; el('review').hidden = false;
+  el('heading').textContent = data.count ? 'Review your batch' : 'Review results';
+  el('meta').textContent = ['Role '+data.role,'From '+data.sender,'Replies to '+data.reply,
+    data.attachment ? 'Attached '+data.attachment : ''].filter(Boolean).join(' · ');
+  const labels = {invalid:'invalid',duplicate:'duplicate',opt_out:'opted out',sent:'already contacted',
+    uncertain:'previous send uncertain',sending:'send already in progress',blank:'empty'};
+  const skips = Object.entries(data.skipped).map(([k,v])=>v+' '+(labels[k]||k)).join(', ');
+  el('skips').hidden = !skips; el('skips').textContent = 'Skipped '+skips+'.';
+  el('messages').replaceChildren();
+  data.messages.slice(0,data.count).forEach((m,i)=>{
+    const d=document.createElement('details'), su=document.createElement('summary'), addr=document.createElement('strong');
+    const greeting=document.createElement('span'), body=document.createElement('div'), subject=document.createElement('strong');
+    d.open = i===0; addr.textContent=m.email; greeting.textContent=m.greeting;
+    su.append(addr,greeting); subject.textContent='Subject: '+m.subject;
+    const count=document.createElement('div'); count.className='meta';
+    count.textContent=m.words+' words from greeting to call to action';
+    if(m.words<200) count.textContent+=' · shorter draft based on the available job details';
+    body.className='body'; body.style.whiteSpace='normal'; body.style.background='white';
+    const letter=document.createElement('div'); letter.style.marginTop='14px';
+    // The server escapes all candidate and Word content before applying the Outlook layout.
+    letter.innerHTML=m.html;
+    body.append(subject,count,letter); d.append(su,body); el('messages').append(d);
+  });
+  const later=data.messages.slice(data.count);
+  el('more').hidden = later.length===0; el('laterTitle').textContent=later.length+' remaining for a later batch';
+  el('later').replaceChildren(); later.forEach(m=>{const li=document.createElement('li');li.textContent=m.email+' · '+m.greeting;el('later').append(li);});
+  el('send').textContent='Send '+data.count+' '+(data.count===1?'email':'emails')+' via Outlook';
+  el('mode').textContent=!data.messages.length?'No eligible recipients in this list.':!data.quota?'Daily cap reached. Preview again after midnight UTC.':
+    data.dry?'Preview only. To enable sending, set DRY_RUN=false once in .env and preview again.':'This sends one separate email to each person in the batch.';
+  controls(false);
+}
+async function post(action,payload) {
+  const response=await fetch(action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const json=await response.json(); if(!response.ok) throw new Error(json.error || 'Please try again.'); return json;
+}
+function startPoll(){
+  clearInterval(polling); polling=setInterval(async()=>{try{
+    const res=await fetch('status'), value=await res.json();
+    if(busy && value.status) notice(value.status);
+  }catch{}},1200);
+}
+el('addresses').addEventListener('input',()=>{clearReview();notice('');el('preview').textContent='Preview emails';});
+el('preview').onclick=async()=>{
+  if(busy) return; clearReview(); controls(true); notice('Preparing your preview…'); startPoll();
+  try {show(await post('preview',{addresses:el('addresses').value})); notice(''); el('review').scrollIntoView({block:'start',behavior:'smooth'});}
+  catch(e){notice(e.message,true);} finally {clearInterval(polling);controls(false);}
+};
+el('send').onclick=async()=>{
+  if(busy || !saved || saved.dry || !saved.count) return;
+  const id=saved.id; controls(true); notice('Connecting to Outlook…'); startPoll();
+  try {const result=await post('send',{id});clearReview();notice(result.status);el('preview').textContent='Preview remaining addresses';}
+  catch(e){clearReview();notice(e.message,true);} finally {clearInterval(polling);controls(false);}
+};
+</script></body></html>
